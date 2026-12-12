@@ -1,0 +1,2476 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Визуальный планнер</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: rgba(4, 9, 22, 0.94);
+      --panel-soft: rgba(8, 17, 38, 0.92);
+      --panel-border: rgba(68, 132, 255, 0.34);
+      --block-bg: rgba(7, 20, 48, 0.96);
+      --block-bg-2: rgba(4, 13, 34, 0.97);
+      --block-border: rgba(84, 151, 255, 0.58);
+      --block-glow: rgba(43, 112, 255, 0.28);
+      --line: #3f7ee8;
+      --line-bright: #79a9ff;
+      --text: #e5eeff;
+      --muted: #8aa4cc;
+      --accent: #4d8dff;
+      --accent-soft: rgba(77, 141, 255, 0.18);
+      --danger: #ff6b7a;
+      --shadow: 0 18px 55px rgba(0, 0, 0, 0.45);
+      --radius: 14px;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+    }
+
+    body.panning,
+    body.panning * { cursor: grabbing !important; }
+    body.space-pan .canvas,
+    body.space-pan .block { cursor: grab; }
+
+    button, input, textarea { font: inherit; }
+    button { color: inherit; }
+
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+    }
+
+    #lines {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+    }
+
+    .connection {
+      fill: none;
+      stroke: var(--line);
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      opacity: 0.82;
+      filter: url(#connectionGlow);
+    }
+
+    .canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .block {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 280px;
+      max-width: calc(100vw - 24px);
+      min-height: 58px;
+      padding: 12px 14px;
+      border: 1px solid var(--block-border);
+      border-radius: var(--radius);
+      background: linear-gradient(135deg, var(--block-bg), var(--block-bg-2));
+      box-shadow:
+        0 0 18px var(--block-glow),
+        0 12px 32px rgba(0, 0, 0, 0.42),
+        inset 0 0 0 1px rgba(137, 183, 255, 0.08);
+      color: var(--text);
+      cursor: grab;
+      transform: translate(0, 0);
+      will-change: transform;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+    }
+
+    .block:hover {
+      border-color: rgba(111, 174, 255, 0.86);
+      box-shadow:
+        0 0 24px rgba(55, 125, 255, 0.34),
+        0 14px 38px rgba(0, 0, 0, 0.48),
+        inset 0 0 0 1px rgba(137, 183, 255, 0.12);
+    }
+
+    .block.dragging { cursor: grabbing; }
+    .block.expanded {
+      border-color: rgba(116, 177, 255, 0.92);
+      box-shadow:
+        0 0 28px rgba(55, 125, 255, 0.38),
+        0 18px 46px rgba(0, 0, 0, 0.52),
+        inset 0 0 0 1px rgba(137, 183, 255, 0.14);
+    }
+
+    .block-text {
+      display: -webkit-box;
+      max-height: calc(1.45em * 4);
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 4;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.45;
+      font-size: 14px;
+      letter-spacing: 0.01em;
+    }
+
+    .block.expanded .block-text {
+      display: block;
+      max-height: none;
+      overflow: visible;
+      -webkit-line-clamp: unset;
+    }
+
+    .block-text:empty::before {
+      content: "Пустой блок. ПКМ → Изменить";
+      color: var(--muted);
+    }
+
+    .block::after {
+      content: "";
+      position: absolute;
+      inset: 1px;
+      border-radius: calc(var(--radius) - 1px);
+      pointer-events: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+
+    #topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 54px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--panel-border);
+      background: linear-gradient(180deg, rgba(3, 8, 20, 0.97), rgba(3, 8, 20, 0.86));
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(14px);
+    }
+
+    body[data-season="spring"] #topbar { border-bottom-color: rgba(65, 184, 128, 0.28); }
+    body[data-season="summer"] #topbar { border-bottom-color: rgba(230, 184, 82, 0.28); }
+    body[data-season="autumn"] #topbar { border-bottom-color: rgba(224, 139, 52, 0.30); }
+    body[data-season="winter"] #topbar { border-bottom-color: rgba(74, 153, 255, 0.34); }
+
+    .brand {
+      flex: 0 0 auto;
+      padding: 0 8px 0 4px;
+      color: var(--line-bright);
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    #tabs {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      min-width: 0;
+      max-width: 48vw;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: thin;
+      padding-top: 4px;
+    }
+
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 0 0 auto;
+      max-width: 190px;
+      min-width: 92px;
+      height: 38px;
+      padding: 0 7px 0 12px;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 11px 11px 0 0;
+      background: rgba(8, 15, 32, 0.58);
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .tab:hover { background: rgba(15, 29, 58, 0.86); color: var(--text); }
+    .tab.active {
+      border-color: var(--panel-border);
+      background: linear-gradient(180deg, rgba(15, 32, 68, 0.98), rgba(7, 17, 38, 0.98));
+      color: var(--text);
+      box-shadow: 0 -8px 24px rgba(34, 92, 190, 0.12);
+    }
+
+    .tab-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .tab-rename {
+      width: 110px;
+      min-width: 60px;
+      height: 26px;
+      padding: 3px 7px;
+      border: 1px solid var(--accent);
+      border-radius: 7px;
+      outline: none;
+      background: rgba(3, 10, 26, 0.98);
+      color: var(--text);
+      box-shadow: 0 0 0 3px rgba(77, 141, 255, 0.12);
+    }
+
+    .tab-close {
+      display: inline-grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      line-height: 1;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .tab-close:hover { background: rgba(255, 107, 122, 0.14); color: var(--danger); }
+
+    .icon-button {
+      display: inline-grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      background: rgba(12, 26, 55, 0.82);
+      color: var(--line-bright);
+      cursor: pointer;
+      font-size: 20px;
+      line-height: 1;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .icon-button:hover { background: rgba(29, 58, 112, 0.95); border-color: rgba(111, 174, 255, 0.7); }
+    .icon-button:active { transform: translateY(1px); }
+
+    .spacer { flex: 1; min-width: 8px; }
+
+    .seasons {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: 0 0 auto;
+    }
+
+    .season-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid rgba(84, 151, 255, 0.25);
+      border-radius: 10px;
+      background: rgba(8, 17, 36, 0.8);
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .season-btn:hover { color: var(--text); background: rgba(18, 38, 76, 0.92); }
+    .season-btn.active {
+      color: var(--text);
+      border-color: rgba(100, 170, 255, 0.72);
+      background: rgba(30, 65, 125, 0.58);
+      box-shadow: 0 0 18px rgba(45, 110, 230, 0.18);
+    }
+
+    .season-btn[data-season="spring"].active { border-color: rgba(80, 200, 145, 0.7); background: rgba(25, 82, 59, 0.48); }
+    .season-btn[data-season="summer"].active { border-color: rgba(235, 190, 90, 0.72); background: rgba(92, 64, 24, 0.48); }
+    .season-btn[data-season="autumn"].active { border-color: rgba(230, 143, 55, 0.72); background: rgba(90, 45, 17, 0.48); }
+
+    .reset-view {
+      background: rgba(12, 26, 55, 0.82);
+      box-shadow: none;
+      border-color: rgba(84, 151, 255, 0.34);
+      font-weight: 650;
+    }
+
+    .save-button {
+      flex: 0 0 auto;
+      height: 34px;
+      padding: 0 14px;
+      border: 1px solid rgba(100, 170, 255, 0.55);
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(35, 83, 171, 0.95), rgba(24, 56, 119, 0.95));
+      color: #f2f6ff;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 0 18px rgba(45, 110, 230, 0.18);
+      transition: filter 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .save-button:hover { filter: brightness(1.12); box-shadow: 0 0 24px rgba(45, 110, 230, 0.28); }
+    .save-button:active { transform: translateY(1px); }
+
+    .save-status {
+      flex: 0 0 auto;
+      min-width: 74px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .save-status.visible { opacity: 1; }
+    .save-status.error { color: var(--danger); }
+
+    /* --- AI modal --- */
+    .ai-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 300;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(6px);
+    }
+    .ai-modal.visible { display: flex; }
+    .ai-modal-content {
+      width: min(520px, 88vw);
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(15, 32, 68, 0.98), rgba(7, 17, 38, 0.98));
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .ai-modal-header {
+      flex: 0 0 auto;
+      padding: 14px 18px;
+      border-bottom: 1px solid rgba(84, 151, 255, 0.24);
+      background: rgba(12, 31, 68, 0.6);
+      color: var(--line-bright);
+      font-size: 16px;
+      font-weight: 750;
+    }
+    .ai-modal-body {
+      flex: 1;
+      min-height: 0;
+      padding: 18px;
+      overflow: auto;
+      color: var(--text);
+    }
+    .ai-modal-body label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .ai-modal-body textarea {
+      width: 100%;
+      height: 150px;
+      padding: 10px 12px;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      background: rgba(3, 10, 26, 0.9);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      resize: vertical;
+      outline: none;
+      box-sizing: border-box;
+    }
+    .ai-modal-body textarea:focus { border-color: var(--accent); }
+    .ai-key-row {
+      margin-bottom: 12px;
+    }
+    .ai-key-row label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .ai-key-row input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      background: rgba(3, 10, 26, 0.9);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      box-sizing: border-box;
+    }
+    .ai-key-row input:focus { border-color: var(--accent); }
+    .ai-key-hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .ai-modal-footer {
+      flex: 0 0 auto;
+      padding: 12px 18px;
+      border-top: 1px solid rgba(84, 151, 255, 0.18);
+      background: rgba(8, 17, 38, 0.8);
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .ai-btn-cancel, .ai-btn-go {
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font: inherit;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .ai-btn-cancel {
+      background: rgba(12, 26, 55, 0.8);
+      color: var(--muted);
+      border-color: var(--panel-border);
+    }
+    .ai-btn-cancel:hover { background: rgba(29, 58, 112, 0.95); color: var(--text); }
+    .ai-btn-go {
+      background: linear-gradient(135deg, rgba(35, 83, 171, 0.95), rgba(24, 56, 119, 0.95));
+      color: #f2f6ff;
+      border-color: rgba(100, 170, 255, 0.55);
+    }
+    .ai-btn-go:hover { filter: brightness(1.12); }
+
+    /* --- Add block modal --- */
+    .add-block-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 300;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(6px);
+    }
+    .add-block-modal.visible { display: flex; }
+    .add-block-modal-content {
+      width: min(460px, 90vw);
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(15, 32, 68, 0.98), rgba(7, 17, 38, 0.98));
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      animation: modalIn 0.2s ease-out;
+    }
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .add-block-modal-header {
+      flex: 0 0 auto;
+      padding: 14px 18px;
+      border-bottom: 1px solid rgba(84, 151, 255, 0.24);
+      background: rgba(12, 31, 68, 0.6);
+      color: var(--line-bright);
+      font-size: 16px;
+      font-weight: 750;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .add-block-modal-body {
+      flex: 0 0 auto;
+      padding: 18px;
+      color: var(--text);
+    }
+    .add-block-modal-body label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .add-block-modal-body textarea {
+      width: 100%;
+      height: 130px;
+      padding: 10px 12px;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      background: rgba(3, 10, 26, 0.9);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      resize: vertical;
+      outline: none;
+      box-sizing: border-box;
+    }
+    .add-block-modal-body textarea:focus { border-color: var(--accent); }
+    .add-block-modal-footer {
+      flex: 0 0 auto;
+      padding: 12px 18px;
+      border-top: 1px solid rgba(84, 151, 255, 0.18);
+      background: rgba(8, 17, 38, 0.8);
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .add-block-btn-cancel, .add-block-btn-ok {
+      padding: 8px 18px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font: inherit;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .add-block-btn-cancel {
+      background: rgba(12, 26, 55, 0.8);
+      color: var(--muted);
+      border-color: var(--panel-border);
+    }
+    .add-block-btn-cancel:hover { background: rgba(29, 58, 112, 0.95); color: var(--text); }
+    .add-block-btn-ok {
+      background: linear-gradient(135deg, rgba(35, 83, 171, 0.95), rgba(24, 56, 119, 0.95));
+      color: #f2f6ff;
+      border-color: rgba(100, 170, 255, 0.55);
+      box-shadow: 0 0 18px rgba(45, 110, 230, 0.18);
+    }
+    .add-block-btn-ok:hover { filter: brightness(1.12); box-shadow: 0 0 24px rgba(45, 110, 230, 0.28); }
+
+    .context-menu {
+      position: fixed;
+      z-index: 200;
+      display: none;
+      min-width: 222px;
+      padding: 7px;
+      border: 1px solid rgba(84, 151, 255, 0.42);
+      border-radius: 13px;
+      background: rgba(5, 12, 29, 0.97);
+      box-shadow: var(--shadow), 0 0 24px rgba(45, 110, 230, 0.16);
+      backdrop-filter: blur(14px);
+      transform-origin: top left;
+      animation: menuIn 0.13s ease-out;
+    }
+
+    .context-menu.visible { display: block; }
+
+    @keyframes menuIn {
+      from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .context-menu button {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      min-height: 36px;
+      padding: 8px 11px;
+      border: none;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      font-size: 13px;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .context-menu button:hover { background: rgba(53, 104, 197, 0.25); }
+    .context-menu button[data-action="delete"] { color: #ff9aa5; }
+    .context-menu button[data-action="delete"]:hover { background: rgba(255, 80, 100, 0.14); color: #ffb3bc; }
+    .menu-icon { width: 22px; color: var(--line-bright); }
+    .context-menu button[data-action="delete"] .menu-icon { color: #ff8d9a; }
+
+    .cards-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      pointer-events: none;
+    }
+
+    .full-card {
+      position: fixed;
+      display: flex;
+      flex-direction: column;
+      min-width: 260px;
+      min-height: 54px;
+      border: 1px solid rgba(88, 155, 255, 0.58);
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(8, 23, 54, 0.985), rgba(4, 13, 34, 0.985));
+      box-shadow:
+        0 0 34px rgba(45, 110, 230, 0.24),
+        0 28px 80px rgba(0, 0, 0, 0.62),
+        inset 0 0 0 1px rgba(137, 183, 255, 0.08);
+      color: var(--text);
+      opacity: 0;
+      transform: translateY(14px) scale(0.96);
+      transition: opacity 0.24s ease, transform 0.24s ease, box-shadow 0.2s ease;
+      pointer-events: auto;
+      overflow: hidden;
+      will-change: opacity, transform;
+    }
+
+    .full-card.shown { opacity: 1; transform: translateY(0) scale(1); }
+    .full-card.closing { opacity: 0; transform: translateY(8px) scale(0.96); pointer-events: none; }
+    .full-card:hover { box-shadow: 0 0 42px rgba(45, 110, 230, 0.3), 0 30px 90px rgba(0, 0, 0, 0.66); }
+
+    .full-card-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      min-height: 54px;
+      padding: 10px 12px 10px 18px;
+      border-bottom: 1px solid rgba(84, 151, 255, 0.24);
+      background: rgba(12, 31, 68, 0.72);
+      cursor: move;
+      user-select: none;
+    }
+
+    .full-card.minimized .full-card-header { border-bottom: none; }
+
+    .full-card-title {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--line-bright);
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: 0.01em;
+    }
+
+    .full-card-badge {
+      flex: 0 0 auto;
+      padding: 3px 7px;
+      border: 1px solid rgba(84, 151, 255, 0.24);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .full-card-btn {
+      display: inline-grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid rgba(84, 151, 255, 0.25);
+      border-radius: 9px;
+      background: rgba(8, 22, 48, 0.75);
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .full-card-btn:hover { color: var(--text); border-color: rgba(111, 174, 255, 0.62); background: rgba(29, 58, 112, 0.7); }
+    .full-card-close:hover { color: #ffb3bc; border-color: rgba(255, 107, 122, 0.5); background: rgba(255, 80, 100, 0.13); }
+
+    .full-card-body {
+      flex: 1;
+      min-height: 0;
+      padding: 20px 22px 24px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.58;
+      font-size: 15px;
+      color: #eaf1ff;
+      user-select: text;
+    }
+
+    .full-card-body:empty::before { content: "Пустой блок"; color: var(--muted); }
+    .full-card.minimized { width: min(320px, calc(100vw - 32px)); height: auto; }
+    .full-card.minimized .full-card-body { display: none; }
+    .full-card.minimized .full-card-badge { display: none; }
+
+    @media (max-width: 980px) {
+      .brand { display: none; }
+      .full-card-badge { display: none; }
+      #tabs { max-width: 34vw; }
+      .season-btn { padding: 0 8px; }
+      .save-status { display: none; }
+    }
+
+    @media (max-width: 720px) {
+      #topbar { gap: 6px; padding: 7px; }
+      #tabs { max-width: 30vw; }
+      .tab { min-width: 76px; max-width: 130px; padding-left: 9px; }
+      .season-btn { font-size: 11px; }
+      .season-btn span.season-label { display: none; }
+      .save-button { padding: 0 10px; }
+    }
+  </style>
+</head>
+<body data-season="winter">
+  <canvas id="bgCanvas" aria-hidden="true"></canvas>
+
+  <svg id="lines" aria-hidden="true">
+    <defs>
+      <filter id="connectionGlow" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="2.2" result="blur"></feGaussianBlur>
+        <feMerge>
+          <feMergeNode in="blur"></feMergeNode>
+          <feMergeNode in="SourceGraphic"></feMergeNode>
+        </feMerge>
+      </filter>
+    </defs>
+    <g id="connections"></g>
+  </svg>
+
+  <main id="canvas" class="canvas" aria-label="Холст планирования"></main>
+
+  <header id="topbar">
+    <div class="brand">Визуальный планнер</div>
+    <div id="tabs" role="tablist" aria-label="Вкладки планов"></div>
+    <button id="addTab" class="icon-button" type="button" title="Новая вкладка" aria-label="Новая вкладка">+</button>
+    <button id="aiBtn" class="save-button" type="button" title="ИИ — составить план" aria-label="ИИ — составить план">ИИ — составить план</button>
+    <div class="spacer"></div>
+    <button id="resetView" class="save-button reset-view" type="button" title="Сбросить зум и положение холста">Сброс вида</button>
+    <div id="seasons" class="seasons" aria-label="Выбор фона"></div>
+    <button id="saveBtn" class="save-button" type="button">Сохранить</button>
+    <span id="saveStatus" class="save-status" aria-live="polite"></span>
+  </header>
+
+  <div id="contextMenu" class="context-menu" role="menu" aria-label="Действия с блоком">
+    <button type="button" role="menuitem" data-action="edit"><span class="menu-icon">✎</span><span>Изменить</span></button>
+    <button type="button" role="menuitem" data-action="fullscreen"><span class="menu-icon">⛶</span><span>Открыть на весь экран</span></button>
+    <button type="button" role="menuitem" data-action="delete"><span class="menu-icon">×</span><span>Удалить</span></button>
+  </div>
+
+  <div id="cardsLayer" class="cards-layer" aria-label="Полноэкранные карточки"></div>
+
+  <div id="aiModal" class="ai-modal" role="dialog" aria-modal="true" aria-label="ИИ-планировщик">
+    <div class="ai-modal-content">
+      <div class="ai-modal-header">ИИ-планировщик</div>
+      <div class="ai-modal-body">
+        <div class="ai-key-row">
+          <label for="aiKey">API-ключ OpenAI:</label>
+          <input id="aiKey" type="password" placeholder="sk-...">
+          <p class="ai-key-hint">Ключ сохраняется только в вашем браузере, не уходит никуда кроме OpenAI</p>
+        </div>
+        <label for="aiGoal">Цель или задача:</label>
+        <textarea id="aiGoal" placeholder="Например: Подготовиться к сессии за 2 недели"></textarea>
+        <p id="aiHint" style="margin-top:8px;font-size:12px;color:var(--muted);">После ответа ИИ на холсте создадутся блоки с шагами плана.</p>
+      </div>
+      <div class="ai-modal-footer">
+        <button id="aiCancel" class="ai-btn-cancel" type="button">Отмена</button>
+        <button id="aiGo" class="ai-btn-go" type="button">Составить план</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="addBlockModal" class="add-block-modal" role="dialog" aria-modal="true" aria-label="Добавить блок">
+    <div class="add-block-modal-content">
+      <div class="add-block-modal-header">
+        <span>Новый блок</span>
+        <button id="addBlockClose" type="button" style="background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;padding:0;width:28px;height:28px;display:grid;place-items:center;">×</button>
+      </div>
+      <div class="add-block-modal-body">
+        <label for="addBlockText">Текст блока:</label>
+        <textarea id="addBlockText" placeholder="Напишите текст…"></textarea>
+      </div>
+      <div class="add-block-modal-footer">
+        <button id="addBlockCancel" class="add-block-btn-cancel" type="button">Отмена</button>
+        <button id="addBlockOk" class="add-block-btn-ok" type="button">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    /* ---------------- Constants ---------------- */
+
+    var STORAGE_KEY = 'visualPlannerState.v1';
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var BLOCK_WIDTH = 280;
+
+    /* ---------------- AI ---------------- */
+    var AI_API_URL = 'https://api.openai.com/v1/chat/completions';
+    var aiModal = document.getElementById('aiModal');
+    var aiGoalInput = document.getElementById('aiGoal');
+    var aiKeyInput = document.getElementById('aiKey');
+    var savedKey = localStorage.getItem('aiApiKey');
+    var AI_API_KEY = savedKey || '';
+
+    var addBlockModal = document.getElementById('addBlockModal');
+    var addBlockText = document.getElementById('addBlockText');
+    var pendingBlockX = 0;
+    var pendingBlockY = 0;
+
+    var SEASONS = {
+      winter: { name: 'Зима', icon: '❄' },
+      spring: { name: 'Весна', icon: '✿' },
+      summer: { name: 'Лето', icon: '✦' },
+      autumn: { name: 'Осень', icon: '❧' }
+    };
+
+    var SEASON_STYLES = {
+      winter: { bg1: '#01030a', bg2: '#08152a', accent: 'rgba(180, 220, 255, 0.72)' },
+      spring: { bg1: '#03110a', bg2: '#0b1d14', accent: 'rgba(190, 255, 215, 0.65)' },
+      summer: { bg1: '#080503', bg2: '#171008', accent: 'rgba(255, 220, 120, 0.55)' },
+      autumn: { bg1: '#0b0603', bg2: '#1a0d05', accent: 'rgba(255, 180, 80, 0.58)' }
+    };
+
+    var SPRING_COLORS = [
+      'rgba(255, 182, 207, 0.78)',
+      'rgba(255, 221, 179, 0.74)',
+      'rgba(193, 244, 207, 0.72)',
+      'rgba(219, 194, 255, 0.72)',
+      'rgba(255, 241, 176, 0.74)'
+    ];
+
+    var AUTUMN_COLORS = [
+      'rgba(222, 156, 52, 0.82)',
+      'rgba(193, 105, 36, 0.82)',
+      'rgba(229, 187, 74, 0.80)',
+      'rgba(174, 76, 34, 0.82)',
+      'rgba(239, 132, 51, 0.82)'
+    ];
+
+    /* ---------------- State ---------------- */
+
+    var tabs = [];
+    var activeTab = '';
+    var fullscreenCards = [];
+    var cardZCounter = 100;
+
+    var contextMenuBlockId = null;
+    var drag = null;
+    var cardDrag = null;
+    var pan = null;
+    var spacePressed = false;
+    var blockDragJustEnded = false;
+    var panJustEnded = false;
+    var persistTimer = null;
+    var saveStatusTimer = null;
+
+    var canvasEl = document.getElementById('canvas');
+    var tabsEl = document.getElementById('tabs');
+    var seasonsEl = document.getElementById('seasons');
+    var addTabBtn = document.getElementById('addTab');
+    var saveBtn = document.getElementById('saveBtn');
+    var resetViewBtn = document.getElementById('resetView');
+    var saveStatusEl = document.getElementById('saveStatus');
+    var contextMenu = document.getElementById('contextMenu');
+    var cardsLayer = document.getElementById('cardsLayer');
+    var bgCanvas = document.getElementById('bgCanvas');
+    var linesEl = document.getElementById('lines');
+    var connectionsEl = document.getElementById('connections');
+    var ctx = bgCanvas.getContext ? bgCanvas.getContext('2d') : null;
+
+    var blockElements = new Map();
+    var linesRaf = 0;
+
+    /* ---------------- Utilities ---------------- */
+
+    function uid(prefix) {
+      var p = prefix || 'id';
+      var rand = Math.random().toString(36).slice(2, 9);
+      return p + '_' + Date.now().toString(36) + '_' + rand;
+    }
+
+    function rand(min, max) { return min + Math.random() * (max - min); }
+    function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+    function isFiniteNumber(value) { return typeof value === 'number' && isFinite(value); }
+    function num(value, fallback) { var n = Number(value); return isFinite(n) ? n : fallback; }
+
+    function normalizeView(raw) {
+      raw = raw || {};
+      var scale = Number(raw.scale);
+      if (!isFinite(scale) || scale <= 0) scale = 1;
+      return { x: num(raw.x, 0), y: num(raw.y, 0), scale: scale };
+    }
+
+    function getTab(id) {
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) return tabs[i];
+      }
+      return null;
+    }
+
+    function activeTabObj() {
+      return getTab(activeTab) || tabs[0] || null;
+    }
+
+    function findBlock(id, tab) {
+      var t = tab || activeTabObj();
+      if (!t) return null;
+      for (var i = 0; i < t.blocks.length; i++) {
+        if (t.blocks[i].id === id) return t.blocks[i];
+      }
+      return null;
+    }
+
+    function setSaveStatus(message, isError) {
+      if (!saveStatusEl) return;
+      saveStatusEl.textContent = message;
+      saveStatusEl.classList.toggle('error', !!isError);
+      saveStatusEl.classList.add('visible');
+      if (saveStatusTimer) clearTimeout(saveStatusTimer);
+      saveStatusTimer = setTimeout(function () {
+        saveStatusEl.classList.remove('visible');
+      }, 1500);
+    }
+
+    /* ---------------- Persistence ---------------- */
+
+    function normalizeState(raw) {
+      if (!raw || !Array.isArray(raw.tabs)) return freshState();
+
+      var usedTabIds = {};
+      var normalizedTabs = raw.tabs.map(function (tab, index) {
+        var tabId = typeof tab.id === 'string' && tab.id ? tab.id : uid('tab');
+        while (usedTabIds[tabId]) tabId = uid('tab');
+        usedTabIds[tabId] = true;
+
+        var usedBlockIds = {};
+        var blocks = Array.isArray(tab.blocks) ? tab.blocks.map(function (block) {
+          var blockId = typeof block.id === 'string' && block.id ? block.id : uid('block');
+          while (usedBlockIds[blockId]) blockId = uid('block');
+          usedBlockIds[blockId] = true;
+          return {
+            id: blockId,
+            x: num(block.x, 120),
+            y: num(block.y, 120),
+            text: typeof block.text === 'string' ? block.text : '',
+            expanded: !!block.expanded
+          };
+        }) : [];
+
+        var blockIds = {};
+        blocks.forEach(function (block) { blockIds[block.id] = true; });
+
+        var connections = [];
+        var seenConnections = {};
+        if (Array.isArray(tab.connections)) {
+          tab.connections.forEach(function (conn) {
+            if (!conn || typeof conn.from !== 'string' || typeof conn.to !== 'string') return;
+            if (!blockIds[conn.from] || !blockIds[conn.to] || conn.from === conn.to) return;
+            var key = [conn.from, conn.to].sort().join('::');
+            if (seenConnections[key]) return;
+            seenConnections[key] = true;
+            connections.push({
+              id: typeof conn.id === 'string' && conn.id ? conn.id : uid('conn'),
+              from: conn.from,
+              to: conn.to
+            });
+          });
+        }
+
+        var background = typeof tab.background === 'string' && SEASONS[tab.background] ? tab.background : 'winter';
+        var name = typeof tab.name === 'string' && tab.name.trim() ? tab.name : 'План ' + (index + 1);
+
+        return {
+          id: tabId,
+          name: name,
+          blocks: blocks,
+          connections: connections,
+          background: background,
+          view: normalizeView(tab.view)
+        };
+      });
+
+      if (!normalizedTabs.length) normalizedTabs = [makeTab('План 1')];
+
+      var active = typeof raw.activeTab === 'string' ? raw.activeTab : '';
+      if (!active || !usedTabIds[active]) active = normalizedTabs[0].id;
+      return { tabs: normalizedTabs, activeTab: active };
+    }
+
+    function makeTab(name) {
+      return {
+        id: uid('tab'),
+        name: name || 'План',
+        blocks: [],
+        connections: [],
+        background: 'winter',
+        view: { x: 0, y: 0, scale: 1 }
+      };
+    }
+
+    function freshState() {
+      var first = makeTab('План 1');
+      return { tabs: [first], activeTab: first.id };
+    }
+
+    function persist() {
+      var payload = {
+        version: 1,
+        tabs: tabs,
+        activeTab: activeTab
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        setSaveStatus('Сохранено', false);
+      } catch (err) {
+        setSaveStatus('Не удалось сохранить', true);
+        if (window.console && console.warn) console.warn('Ошибка сохранения:', err);
+      }
+    }
+
+    function schedulePersist() {
+      if (persistTimer) clearTimeout(persistTimer);
+      persistTimer = setTimeout(function () {
+        persistTimer = null;
+        persist();
+      }, 120);
+    }
+
+    /* ---------------- Prompt & add block (мгновенное меню текста) ---------------- */
+
+    function openAddBlockModal(x, y) {
+      pendingBlockX = x;
+      pendingBlockY = y;
+      addBlockText.value = '';
+      addBlockModal.classList.add('visible');
+      addBlockText.focus();
+    }
+
+    function closeAddBlockModal() {
+      addBlockModal.classList.remove('visible');
+    }
+
+    function confirmAddBlock() {
+      var text = addBlockText.value.trim();
+      if (text === '') text = 'Блок';
+      createBlock(pendingBlockX, pendingBlockY, text);
+      closeAddBlockModal();
+    }
+
+    /* ---------------- AI dialog ---------------- */
+
+    function openAIModal() {
+      if (!aiModal) return;
+      aiGoalInput.value = '';
+      if (aiKeyInput) aiKeyInput.value = savedKey || '';
+      aiModal.classList.add('visible');
+      if (savedKey) {
+        aiGoalInput.focus();
+      } else {
+        aiKeyInput.focus();
+      }
+    }
+
+    function closeAIModal() {
+      if (!aiModal) return;
+      aiModal.classList.remove('visible');
+    }
+
+    function callAI(goal) {
+      return fetch(AI_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + AI_API_KEY
+        },
+        body: JSON.stringify({
+          model: 'gpt-3.5-turbo',
+          messages: [
+            {
+              role: 'system',
+              content: 'Ты опытный помощник по планированию. Разбей цель пользователя на конкретные шаги плана. Выводи каждый шаг отдельной строкой, без нумерации и маркеров, только суть шага. Не добавляй вступительных и заключительных фраз.'
+            },
+            { role: 'user', content: 'Цель: ' + goal }
+          ],
+          temperature: 0.7,
+          max_tokens: 1000
+        })
+      })
+      .then(function (r) {
+        if (!r.ok) throw new Error('Ошибка API: ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (!content) throw new Error('Пустой ответ ИИ');
+        return content;
+      });
+    }
+
+    function createAIPlan(steps) {
+      if (!steps || steps.length === 0) return;
+      var tab = activeTabObj();
+      if (!tab) return;
+
+      var startX = 100;
+      var startY = 100;
+      var bw = 300;
+      var bh = 130;
+      var gap = 40;
+      var createdIds = [];
+
+      steps.forEach(function (step) {
+        var t = step.trim()
+          .replace(/^\s*\d+[.)]\s*/, '')
+          .replace(/^\s*[-–•]\s*/, '');
+        if (!t) return;
+
+        var block = createBlock(startX, startY, t);
+        block.w = bw;
+        block.h = bh;
+        block.expanded = true;
+        createdIds.push(block.id);
+
+        startY += bh + gap;
+      });
+
+      // соединить шаги цепочкой
+      for (var i = 1; i < createdIds.length; i++) {
+        if (!connectionExists(tab, createdIds[i - 1], createdIds[i])) {
+          tab.connections.push({ id: uid('conn'), from: createdIds[i - 1], to: createdIds[i] });
+        }
+      }
+
+      renderCanvas();
+      persist();
+      setSaveStatus('ИИ составил план: ' + createdIds.length + ' блоков', false);
+    }
+
+    function loadState() {
+      var restored = null;
+      try {
+        var raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) restored = normalizeState(JSON.parse(raw));
+      } catch (err) {
+        restored = null;
+        if (window.console && console.warn) console.warn('Ошибка загрузки:', err);
+      }
+      if (!restored) restored = freshState();
+      tabs = restored.tabs;
+      activeTab = restored.activeTab;
+    }
+
+    /* ---------------- Connection logic ---------------- */
+
+    function detectType(text) {
+      if (typeof text !== 'string') return null;
+      var match = /^\s*([^:\n]{1,64}?)\s*:/.exec(text);
+      if (!match) return null;
+      var type = match[1].trim();
+      return type || null;
+    }
+
+    function typeKey(text) {
+      var type = detectType(text);
+      return type ? type.toLocaleLowerCase() : null;
+    }
+
+    function distanceBetween(a, b) {
+      var dx = num(a.x, 0) - num(b.x, 0);
+      var dy = num(a.y, 0) - num(b.y, 0);
+      return Math.hypot(dx, dy);
+    }
+
+    function chooseTarget(block, candidates) {
+      var others = candidates.filter(function (candidate) { return candidate.id !== block.id; });
+      if (!others.length) return null;
+
+      var sorted = others.slice().sort(function (a, b) { return distanceBetween(block, a) - distanceBetween(block, b); });
+      var myType = typeKey(block.text);
+
+      if (myType) {
+        var sameType = sorted.filter(function (candidate) { return typeKey(candidate.text) === myType; });
+        if (sameType.length) return sameType[0];
+      }
+      return sorted[0];
+    }
+
+    function connectionExists(tab, from, to, exceptConn) {
+      for (var i = 0; i < tab.connections.length; i++) {
+        var conn = tab.connections[i];
+        if (conn === exceptConn) continue;
+        if ((conn.from === from && conn.to === to) || (conn.from === to && conn.to === from)) return true;
+      }
+      return false;
+    }
+
+    function rewireBlockConnection(block) {
+      var tab = activeTabObj();
+      if (!tab || !block) return;
+
+      var conn = null;
+      for (var i = 0; i < tab.connections.length; i++) {
+        if (tab.connections[i].from === block.id) { conn = tab.connections[i]; break; }
+      }
+      if (!conn) return;
+
+      var target = chooseTarget(block, tab.blocks.filter(function (candidate) { return candidate.id !== block.id; }));
+      if (target) conn.to = target.id;
+    }
+
+    /* ---------------- Geometry ---------------- */
+
+    function activeView() {
+      var tab = activeTabObj();
+      if (!tab) return { x: 0, y: 0, scale: 1 };
+      if (!tab.view) tab.view = { x: 0, y: 0, scale: 1 };
+      return tab.view;
+    }
+
+    function worldToScreen(point) {
+      var view = activeView();
+      return { x: (point.x - view.x) * view.scale, y: (point.y - view.y) * view.scale };
+    }
+
+    function screenToWorld(point) {
+      var view = activeView();
+      return { x: view.x + point.x / view.scale, y: view.y + point.y / view.scale };
+    }
+
+    function canvasPointFromEvent(event) {
+      var rect = canvasEl.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+
+    function applyBlockTransform(block, el) {
+      var target = el || blockElements.get(block.id);
+      if (!target) return;
+      var screen = worldToScreen({ x: block.x, y: block.y });
+      var scale = activeView().scale;
+      target.style.transformOrigin = '0 0';
+      target.style.transform = 'translate(' + screen.x + 'px, ' + screen.y + 'px) scale(' + scale + ')';
+    }
+
+    function updateCanvasViewport() {
+      var tab = activeTabObj();
+      if (tab) {
+        tab.blocks.forEach(function (block) { applyBlockTransform(block); });
+      }
+      scheduleRenderLines();
+    }
+
+    function rectOfBlock(block) {
+      var el = blockElements.get(block.id);
+      var width = el && el.offsetWidth ? el.offsetWidth : BLOCK_WIDTH;
+      var height = el && el.offsetHeight ? el.offsetHeight : 72;
+      return {
+        x: block.x,
+        y: block.y,
+        w: width,
+        h: height,
+        cx: block.x + width / 2,
+        cy: block.y + height / 2
+      };
+    }
+
+    function edgePoint(rect, other) {
+      var cx = rect.x + rect.w / 2;
+      var cy = rect.y + rect.h / 2;
+      var ocx = other.x + other.w / 2;
+      var ocy = other.y + other.h / 2;
+      var dx = ocx - cx;
+      var dy = ocy - cy;
+      if (!dx && !dy) return { x: cx, y: cy };
+
+      var sx = rect.w / 2 || 1;
+      var sy = rect.h / 2 || 1;
+      var tx = dx ? sx / Math.abs(dx) : Infinity;
+      var ty = dy ? sy / Math.abs(dy) : Infinity;
+      var t = Math.min(tx, ty);
+      return { x: cx + dx * t, y: cy + dy * t };
+    }
+
+    function connectionDetails(a, b) {
+      var rectA = rectOfBlock(a);
+      var rectB = rectOfBlock(b);
+      var p1 = edgePoint(rectA, rectB);
+      var p2 = edgePoint(rectB, rectA);
+      var dx = p2.x - p1.x;
+      var dy = p2.y - p1.y;
+      var distance = Math.hypot(dx, dy);
+      var curve = Math.max(45, Math.min(180, distance * 0.45));
+      var c1x, c1y, c2x, c2y;
+
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        var signX = dx >= 0 ? 1 : -1;
+        c1x = p1.x + signX * curve; c1y = p1.y;
+        c2x = p2.x - signX * curve; c2y = p2.y;
+      } else {
+        var signY = dy >= 0 ? 1 : -1;
+        c1x = p1.x; c1y = p1.y + signY * curve;
+        c2x = p2.x; c2y = p2.y - signY * curve;
+      }
+
+      return {
+        p1: p1,
+        p2: p2,
+        c1: { x: c1x, y: c1y },
+        c2: { x: c2x, y: c2y }
+      };
+    }
+
+    function connectionPath(a, b) {
+      var details = connectionDetails(a, b);
+      var p1 = worldToScreen(details.p1);
+      var p2 = worldToScreen(details.p2);
+      var c1 = worldToScreen(details.c1);
+      var c2 = worldToScreen(details.c2);
+
+      return 'M ' + p1.x + ' ' + p1.y +
+        ' C ' + c1.x + ' ' + c1.y + ', ' + c2.x + ' ' + c2.y + ', ' + p2.x + ' ' + p2.y;
+    }
+
+    /* ---------------- Rendering ---------------- */
+
+    function render() {
+      renderTabs();
+      renderCanvas();
+      renderCards();
+      applySeason();
+    }
+
+    function renderTabs() {
+      if (!tabsEl) return;
+      hideContextMenu();
+      tabsEl.replaceChildren();
+
+      tabs.forEach(function (tab) {
+        var tabEl = document.createElement('div');
+        tabEl.className = 'tab' + (tab.id === activeTab ? ' active' : '');
+        tabEl.dataset.tabId = tab.id;
+        tabEl.setAttribute('role', 'tab');
+        tabEl.setAttribute('aria-selected', tab.id === activeTab ? 'true' : 'false');
+
+        var nameEl = document.createElement('span');
+        nameEl.className = 'tab-name';
+        nameEl.textContent = tab.name;
+        nameEl.title = 'Двойной клик — переименовать';
+
+        var closeBtn = document.createElement('button');
+        closeBtn.className = 'tab-close';
+        closeBtn.type = 'button';
+        closeBtn.textContent = '×';
+        closeBtn.title = 'Закрыть вкладку';
+        closeBtn.setAttribute('aria-label', 'Закрыть вкладку');
+
+        tabEl.appendChild(nameEl);
+        tabEl.appendChild(closeBtn);
+
+        tabEl.addEventListener('click', function (event) {
+          if (event.target.closest('.tab-close')) return;
+          if (event.target.closest('.tab-rename')) return;
+          switchTab(tab.id);
+        });
+
+        nameEl.addEventListener('dblclick', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          startRename(tab.id, nameEl);
+        });
+
+        closeBtn.addEventListener('mousedown', function (event) { event.stopPropagation(); });
+        closeBtn.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeTab(tab.id);
+        });
+
+        tabsEl.appendChild(tabEl);
+      });
+    }
+
+    function startRename(tabId, nameEl) {
+      var tab = getTab(tabId);
+      if (!tab || !nameEl || !nameEl.parentNode) return;
+
+      var input = document.createElement('input');
+      input.className = 'tab-rename';
+      input.type = 'text';
+      input.value = tab.name;
+      input.maxLength = 80;
+      input.setAttribute('aria-label', 'Новое название вкладки');
+
+      nameEl.replaceWith(input);
+      input.focus();
+      input.select();
+
+      var done = false;
+      function finish(commit) {
+        if (done) return;
+        done = true;
+        if (commit) {
+          var value = input.value.trim();
+          tab.name = value || tab.name;
+          persist();
+        }
+        renderTabs();
+      }
+
+      input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+        else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', function () { finish(true); });
+      input.addEventListener('mousedown', function (event) { event.stopPropagation(); });
+      input.addEventListener('click', function (event) { event.stopPropagation(); });
+      input.addEventListener('dblclick', function (event) { event.stopPropagation(); });
+    }
+
+    function renderCanvas() {
+      if (!canvasEl) return;
+      canvasEl.replaceChildren();
+      blockElements.clear();
+
+      var tab = activeTabObj();
+      if (!tab) { scheduleRenderLines(); return; }
+
+      tab.blocks.forEach(function (block) {
+        var blockEl = document.createElement('div');
+        blockEl.className = 'block' + (block.expanded ? ' expanded' : '');
+        blockEl.dataset.id = block.id;
+        blockEl.id = 'block-' + block.id;
+        applyBlockTransform(block, blockEl);
+        blockEl.setAttribute('role', 'button');
+        blockEl.setAttribute('aria-expanded', block.expanded ? 'true' : 'false');
+
+        var textEl = document.createElement('div');
+        textEl.className = 'block-text';
+        textEl.textContent = block.text;
+        blockEl.appendChild(textEl);
+
+        blockEl.addEventListener('mousedown', onBlockMouseDown);
+        blockEl.addEventListener('contextmenu', onBlockContextMenu);
+        blockEl.addEventListener('dragstart', function (event) { event.preventDefault(); });
+
+        canvasEl.appendChild(blockEl);
+        blockElements.set(block.id, blockEl);
+      });
+
+      scheduleRenderLines();
+      requestAnimationFrame(renderLines);
+    }
+
+    function scheduleRenderLines() {
+      if (linesRaf) return;
+      linesRaf = requestAnimationFrame(function () {
+        linesRaf = 0;
+        renderLines();
+      });
+    }
+
+    function renderLines() {
+      if (!connectionsEl) return;
+      connectionsEl.replaceChildren();
+      var tab = activeTabObj();
+      if (!tab) return;
+
+      var byId = new Map();
+      tab.blocks.forEach(function (block) { byId.set(block.id, block); });
+
+      tab.connections.forEach(function (conn) {
+        var a = byId.get(conn.from);
+        var b = byId.get(conn.to);
+        if (!a || !b || a.id === b.id) return;
+
+        var path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('class', 'connection');
+        path.setAttribute('d', connectionPath(a, b));
+        path.dataset.id = conn.id || '';
+        connectionsEl.appendChild(path);
+      });
+    }
+
+    /* ---------------- Blocks ---------------- */
+
+    function createBlock(x, y, initialText) {
+      var tab = activeTabObj();
+      if (!tab) return null;
+
+      var block = {
+        id: uid('block'),
+        x: num(x, 120),
+        y: num(y, 120),
+        text: initialText || '',
+        expanded: false
+      };
+
+      tab.blocks.push(block);
+      var target = chooseTarget(block, tab.blocks.filter(function (candidate) { return candidate.id !== block.id; }));
+      if (target && !connectionExists(tab, block.id, target.id)) {
+        tab.connections.push({ id: uid('conn'), from: block.id, to: target.id });
+      }
+
+      renderCanvas();
+      persist();
+      return block;
+    }
+
+    function onBlockMouseDown(event) {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hideContextMenu();
+
+      var id = event.currentTarget.dataset.id;
+      var block = findBlock(id);
+      if (!block) return;
+
+      drag = {
+        id: id,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: block.x,
+        originY: block.y,
+        el: event.currentTarget,
+        moved: false
+      };
+      event.currentTarget.classList.add('dragging');
+    }
+
+    function onBlockContextMenu(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      var id = event.currentTarget.dataset.id;
+      showContextMenu(event.clientX, event.clientY, id);
+    }
+
+    function showContextMenu(x, y, blockId) {
+      if (!contextMenu) return;
+      contextMenuBlockId = blockId;
+      contextMenu.style.left = x + 'px';
+      contextMenu.style.top = y + 'px';
+      contextMenu.classList.add('visible');
+
+      requestAnimationFrame(function () {
+        var rect = contextMenu.getBoundingClientRect();
+        var left = x;
+        var top = y;
+        if (rect.right > window.innerWidth - 8) left = Math.max(8, window.innerWidth - rect.width - 8);
+        if (rect.bottom > window.innerHeight - 8) top = Math.max(8, window.innerHeight - rect.height - 8);
+        contextMenu.style.left = left + 'px';
+        contextMenu.style.top = top + 'px';
+      });
+    }
+
+    function hideContextMenu() {
+      contextMenuBlockId = null;
+      if (contextMenu) contextMenu.classList.remove('visible');
+    }
+
+    function editBlock(id) {
+      var block = findBlock(id);
+      if (!block) return;
+
+      var next = window.prompt('Изменить текст блока', block.text);
+      if (next === null) return;
+      block.text = String(next);
+      rewireBlockConnection(block);
+      renderCanvas();
+      persist();
+    }
+
+    function deleteBlock(id) {
+      var tab = activeTabObj();
+      if (!tab) return;
+      tab.blocks = tab.blocks.filter(function (block) { return block.id !== id; });
+      tab.connections = tab.connections.filter(function (conn) { return conn.from !== id && conn.to !== id; });
+
+      for (var i = fullscreenCards.length - 1; i >= 0; i--) {
+        if (fullscreenCards[i].sourceId === id) fullscreenCards[i].sourceId = null;
+      }
+
+      renderCanvas();
+      persist();
+    }
+
+    /* ---------------- Fullscreen cards ---------------- */
+
+    function deriveTitle(text) {
+      var firstLine = (text || '').trim().split(/\r?\n/)[0] || 'Блок';
+      return firstLine.length > 84 ? firstLine.slice(0, 81) + '…' : firstLine;
+    }
+
+    function openFullscreen(blockId) {
+      var block = findBlock(blockId);
+      if (!block) return;
+
+      var viewportW = window.innerWidth || 1200;
+      var viewportH = window.innerHeight || 800;
+      var w = Math.max(320, Math.min(760, viewportW - 32));
+      var h = Math.max(300, Math.min(560, viewportH - 96));
+      w = Math.min(w, viewportW - 32);
+      h = Math.min(h, viewportH - 32);
+      var cascade = (fullscreenCards.length % 6) * 26;
+      var x = clamp((viewportW - w) / 2 + cascade - 52, 12, Math.max(12, viewportW - w - 12));
+      var y = clamp((viewportH - h) / 2 + cascade - 52, 62, Math.max(62, viewportH - h - 12));
+
+      var card = {
+        id: uid('card'),
+        sourceId: block.id,
+        title: deriveTitle(block.text),
+        text: block.text,
+        x: x,
+        y: y,
+        w: w,
+        h: h,
+        z: ++cardZCounter,
+        minimized: false,
+        shown: false,
+        closing: false
+      };
+
+      fullscreenCards.push(card);
+      renderCards();
+
+      requestAnimationFrame(function () {
+        card.shown = true;
+        var el = findCardElement(card.id);
+        if (el) el.classList.add('shown');
+      });
+    }
+
+    function findCardElement(cardId) {
+      if (!cardsLayer) return null;
+      var cards = cardsLayer.querySelectorAll('.full-card');
+      for (var i = 0; i < cards.length; i++) {
+        if (cards[i].dataset.cardId === cardId) return cards[i];
+      }
+      return null;
+    }
+
+    function renderCards() {
+      if (!cardsLayer) return;
+      cardsLayer.replaceChildren();
+
+      fullscreenCards.forEach(function (card) {
+        var cardEl = document.createElement('section');
+        cardEl.className = 'full-card' +
+          (card.shown && !card.closing ? ' shown' : '') +
+          (card.closing ? ' closing' : '') +
+          (card.minimized ? ' minimized' : '');
+        cardEl.dataset.cardId = card.id;
+        cardEl.style.left = card.x + 'px';
+        cardEl.style.top = card.y + 'px';
+        cardEl.style.zIndex = String(card.z || 100);
+
+        if (!card.minimized) {
+          cardEl.style.width = card.w + 'px';
+          cardEl.style.height = card.h + 'px';
+        }
+
+        var header = document.createElement('div');
+        header.className = 'full-card-header';
+
+        var title = document.createElement('div');
+        title.className = 'full-card-title';
+        title.textContent = card.title || 'Блок';
+
+        var badge = document.createElement('span');
+        badge.className = 'full-card-badge';
+        badge.textContent = 'Просмотр';
+
+        var minimizeBtn = document.createElement('button');
+        minimizeBtn.className = 'full-card-btn full-card-minimize';
+        minimizeBtn.type = 'button';
+        minimizeBtn.textContent = card.minimized ? '▢' : '—';
+        minimizeBtn.title = card.minimized ? 'Развернуть' : 'Свернуть';
+        minimizeBtn.setAttribute('aria-label', card.minimized ? 'Развернуть' : 'Свернуть');
+
+        var closeBtn = document.createElement('button');
+        closeBtn.className = 'full-card-btn full-card-close';
+        closeBtn.type = 'button';
+        closeBtn.textContent = '×';
+        closeBtn.title = 'Закрыть';
+        closeBtn.setAttribute('aria-label', 'Закрыть');
+
+        header.appendChild(title);
+        header.appendChild(badge);
+        header.appendChild(minimizeBtn);
+        header.appendChild(closeBtn);
+
+        var body = document.createElement('div');
+        body.className = 'full-card-body';
+        body.textContent = card.text || '';
+        body.setAttribute('aria-readonly', 'true');
+
+        cardEl.appendChild(header);
+        cardEl.appendChild(body);
+
+        cardEl.addEventListener('mousedown', function () { bringCardToFront(card, cardEl); });
+        cardEl.addEventListener('contextmenu', function (event) { event.preventDefault(); });
+
+        header.addEventListener('mousedown', function (event) {
+          if (event.button !== 0) return;
+          if (event.target.closest('button')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          bringCardToFront(card, cardEl);
+          cardDrag = {
+            card: card,
+            el: cardEl,
+            startX: event.clientX,
+            startY: event.clientY,
+            originX: card.x,
+            originY: card.y
+          };
+        });
+
+        minimizeBtn.addEventListener('mousedown', function (event) { event.stopPropagation(); });
+        minimizeBtn.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          card.minimized = !card.minimized;
+          cardDrag = null;
+          renderCards();
+        });
+
+        closeBtn.addEventListener('mousedown', function (event) { event.stopPropagation(); });
+        closeBtn.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeCard(card.id);
+        });
+
+        cardsLayer.appendChild(cardEl);
+      });
+    }
+
+    function bringCardToFront(card, el) {
+      card.z = ++cardZCounter;
+      if (el) el.style.zIndex = String(card.z);
+    }
+
+    function closeCard(cardId) {
+      var card = null;
+      for (var i = 0; i < fullscreenCards.length; i++) {
+        if (fullscreenCards[i].id === cardId) { card = fullscreenCards[i]; break; }
+      }
+      if (!card || card.closing) return;
+
+      card.closing = true;
+      card.shown = false;
+      if (cardDrag && cardDrag.card.id === cardId) cardDrag = null;
+      renderCards();
+
+      setTimeout(function () {
+        fullscreenCards = fullscreenCards.filter(function (item) { return item.id !== cardId; });
+        renderCards();
+      }, 240);
+    }
+
+    /* ---------------- Tabs ---------------- */
+
+    function createTab() {
+      var number = tabs.length + 1;
+      var name = 'План ' + number;
+      var existingNames = {};
+      tabs.forEach(function (tab) { existingNames[tab.name] = true; });
+      while (existingNames[name]) { number++; name = 'План ' + number; }
+
+      var tab = makeTab(name);
+      tabs.push(tab);
+      activeTab = tab.id;
+      render();
+      applySeason(true);
+      persist();
+    }
+
+    function closeTab(id) {
+      var index = -1;
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) { index = i; break; }
+      }
+      if (index === -1) return;
+
+      tabs.splice(index, 1);
+      if (!tabs.length) {
+        var replacement = makeTab('План 1');
+        tabs.push(replacement);
+        activeTab = replacement.id;
+      } else if (activeTab === id) {
+        var next = tabs[index] || tabs[index - 1] || tabs[0];
+        activeTab = next.id;
+      }
+
+      render();
+      applySeason(true);
+      persist();
+    }
+
+    function switchTab(id) {
+      if (!getTab(id) || id === activeTab) return;
+      activeTab = id;
+      render();
+      applySeason(true);
+      persist();
+    }
+
+    /* ---------------- Backgrounds ---------------- */
+
+    var currentSeason = 'winter';
+    var particles = [];
+    var lastFrame = performance.now();
+
+    function renderSeasonButtons() {
+      if (!seasonsEl) return;
+      seasonsEl.replaceChildren();
+
+      Object.keys(SEASONS).forEach(function (key) {
+        var season = SEASONS[key];
+        var button = document.createElement('button');
+        button.className = 'season-btn';
+        button.type = 'button';
+        button.dataset.season = key;
+        button.title = season.name;
+        button.setAttribute('aria-label', season.name);
+
+        var icon = document.createElement('span');
+        icon.textContent = season.icon;
+        var label = document.createElement('span');
+        label.className = 'season-label';
+        label.textContent = season.name;
+        button.appendChild(icon);
+        button.appendChild(label);
+
+        button.addEventListener('click', function () { setBackground(key); });
+        seasonsEl.appendChild(button);
+      });
+    }
+
+    function updateSeasonButtons() {
+      if (!seasonsEl) return;
+      var buttons = seasonsEl.querySelectorAll('.season-btn');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        var active = button.dataset.season === currentSeason;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
+    function applySeason(forceReset) {
+      var tab = activeTabObj();
+      var nextSeason = tab && SEASONS[tab.background] ? tab.background : 'winter';
+      var changed = nextSeason !== currentSeason;
+      currentSeason = nextSeason;
+      document.body.dataset.season = currentSeason;
+      updateSeasonButtons();
+      if (changed || forceReset) initParticles();
+    }
+
+    function setBackground(season) {
+      if (!SEASONS[season]) return;
+      var tab = activeTabObj();
+      if (!tab) return;
+      if (tab.background === season) return;
+      tab.background = season;
+      applySeason();
+      persist();
+    }
+
+    function canvasWidth() { return window.innerWidth || document.documentElement.clientWidth || 1200; }
+    function canvasHeight() { return window.innerHeight || document.documentElement.clientHeight || 800; }
+
+    function makeParticle(season, initial) {
+      var W = canvasWidth();
+      var H = canvasHeight();
+      var p = {
+        x: rand(0, W),
+        y: initial ? rand(0, H) : -rand(5, 50),
+        vx: 0,
+        vy: 0,
+        size: 1,
+        phase: rand(0, Math.PI * 2),
+        rotation: rand(0, Math.PI * 2),
+        rotSpeed: rand(-1.2, 1.2),
+        color: '#ffffff',
+        alpha: rand(0.35, 0.9)
+      };
+
+      if (season === 'winter') {
+        p.size = rand(0.8, 2.8);
+        p.vx = rand(-7, 7);
+        p.vy = rand(18, 52);
+        p.color = 'rgba(185, 222, 255, 0.82)';
+        p.y = initial ? rand(0, H) : -rand(4, 30);
+      } else if (season === 'spring') {
+        p.size = rand(3, 7);
+        p.vx = rand(-10, 10);
+        p.vy = rand(18, 48);
+        p.color = SPRING_COLORS[Math.floor(Math.random() * SPRING_COLORS.length)];
+        p.y = initial ? rand(0, H) : -rand(5, 40);
+      } else if (season === 'summer') {
+        p.size = rand(1.4, 3.4);
+        p.vx = rand(-11, 11);
+        p.vy = rand(-8, 8);
+        p.phase = rand(0, Math.PI * 2);
+        p.color = 'rgba(255, 220, 120, 0.92)';
+        p.x = rand(0, W);
+        p.y = rand(0, H);
+      } else if (season === 'autumn') {
+        p.size = rand(4.5, 10);
+        p.vx = rand(-11, 11);
+        p.vy = rand(24, 62);
+        p.color = AUTUMN_COLORS[Math.floor(Math.random() * AUTUMN_COLORS.length)];
+        p.y = initial ? rand(0, H) : -rand(5, 40);
+      }
+
+      return p;
+    }
+
+    function initParticles() {
+      particles = [];
+      var W = canvasWidth();
+      var H = canvasHeight();
+      var areaCount = Math.floor((W * H) / 10500);
+      var count = clamp(areaCount, 45, currentSeason === 'winter' ? 120 : 95);
+      for (var i = 0; i < count; i++) particles.push(makeParticle(currentSeason, true));
+    }
+
+    function resetParticle(p) {
+      var replacement = makeParticle(currentSeason, false);
+      for (var key in replacement) p[key] = replacement[key];
+      if (currentSeason === 'summer') {
+        p.x = rand(0, canvasWidth());
+        p.y = rand(0, canvasHeight());
+      }
+    }
+
+    function updateParticles(dt) {
+      var W = canvasWidth();
+      var H = canvasHeight();
+      var i;
+      var p;
+
+      if (currentSeason === 'winter') {
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          p.phase += dt;
+          p.x += (p.vx + Math.sin(p.phase) * 5) * dt;
+          p.y += p.vy * dt;
+          if (p.y > H + 8) { p.y = -8; p.x = rand(0, W); }
+          if (p.x < -10) p.x = W + 10;
+          if (p.x > W + 10) p.x = -10;
+        }
+      } else if (currentSeason === 'spring') {
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          p.phase += dt * 1.4;
+          p.rotation += p.rotSpeed * dt;
+          p.x += (p.vx + Math.sin(p.phase) * 10) * dt;
+          p.y += p.vy * dt;
+          if (p.y > H + 12) { p.y = -12; p.x = rand(0, W); }
+          if (p.x < -15) p.x = W + 15;
+          if (p.x > W + 15) p.x = -15;
+        }
+      } else if (currentSeason === 'summer') {
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          p.phase += dt * rand(0.65, 1.0);
+          p.x += (p.vx + Math.sin(p.phase * 0.7) * 8) * dt;
+          p.y += (p.vy + Math.cos(p.phase * 0.55) * 7) * dt;
+          if (p.x < -12) p.x = W + 12;
+          if (p.x > W + 12) p.x = -12;
+          if (p.y < -12) p.y = H + 12;
+          if (p.y > H + 12) p.y = -12;
+        }
+      } else if (currentSeason === 'autumn') {
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          p.phase += dt * 1.5;
+          p.rotation += p.rotSpeed * dt;
+          p.x += (p.vx + Math.sin(p.phase) * 13) * dt;
+          p.y += p.vy * dt;
+          if (p.y > H + 14) { p.y = -14; p.x = rand(0, W); }
+          if (p.x < -18) p.x = W + 18;
+          if (p.x > W + 18) p.x = -18;
+        }
+      } else {
+        resetParticle(particles[0] || makeParticle('winter', true));
+      }
+    }
+
+    function drawBackground() {
+      var W = canvasWidth();
+      var H = canvasHeight();
+      var style = SEASON_STYLES[currentSeason] || SEASON_STYLES.winter;
+      var gradient = ctx.createLinearGradient(0, 0, W, H);
+      gradient.addColorStop(0, style.bg1);
+      gradient.addColorStop(1, style.bg2);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, W, H);
+
+      if (currentSeason === 'summer') {
+        var warm = ctx.createRadialGradient(W * 0.72, H * 0.22, 0, W * 0.72, H * 0.22, Math.max(W, H) * 0.55);
+        warm.addColorStop(0, 'rgba(255, 200, 110, 0.085)');
+        warm.addColorStop(1, 'rgba(255, 200, 110, 0)');
+        ctx.fillStyle = warm;
+        ctx.fillRect(0, 0, W, H);
+      } else if (currentSeason === 'spring') {
+        var green = ctx.createRadialGradient(W * 0.3, H * 0.15, 0, W * 0.3, H * 0.15, Math.max(W, H) * 0.45);
+        green.addColorStop(0, 'rgba(100, 220, 160, 0.055)');
+        green.addColorStop(1, 'rgba(100, 220, 160, 0)');
+        ctx.fillStyle = green;
+        ctx.fillRect(0, 0, W, H);
+      } else if (currentSeason === 'winter') {
+        var cold = ctx.createRadialGradient(W * 0.25, H * 0.15, 0, W * 0.25, H * 0.15, Math.max(W, H) * 0.5);
+        cold.addColorStop(0, 'rgba(80, 150, 255, 0.07)');
+        cold.addColorStop(1, 'rgba(80, 150, 255, 0)');
+        ctx.fillStyle = cold;
+        ctx.fillRect(0, 0, W, H);
+      } else if (currentSeason === 'autumn') {
+        var gold = ctx.createRadialGradient(W * 0.72, H * 0.18, 0, W * 0.72, H * 0.18, Math.max(W, H) * 0.5);
+        gold.addColorStop(0, 'rgba(255, 145, 45, 0.07)');
+        gold.addColorStop(1, 'rgba(255, 145, 45, 0)');
+        ctx.fillStyle = gold;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+
+    function drawParticles() {
+      var i;
+      var p;
+      ctx.save();
+
+      if (currentSeason === 'winter') {
+        ctx.shadowColor = 'rgba(170, 215, 255, 0.55)';
+        ctx.shadowBlur = 5;
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (currentSeason === 'spring') {
+        ctx.shadowColor = 'rgba(255, 190, 210, 0.22)';
+        ctx.shadowBlur = 4;
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.size, p.size * 0.52, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (currentSeason === 'summer') {
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          var pulse = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase * 2.1));
+          var glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 5);
+          glow.addColorStop(0, 'rgba(255, 235, 150, ' + (0.55 * pulse).toFixed(3) + ')');
+          glow.addColorStop(0.35, 'rgba(255, 210, 100, ' + (0.24 * pulse).toFixed(3) + ')');
+          glow.addColorStop(1, 'rgba(255, 190, 70, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(255, 242, 180, ' + (0.65 * pulse + 0.25).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (currentSeason === 'autumn') {
+        ctx.shadowColor = 'rgba(255, 170, 70, 0.25)';
+        ctx.shadowBlur = 4;
+        for (i = 0; i < particles.length; i++) {
+          p = particles[i];
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size);
+          ctx.quadraticCurveTo(p.size * 0.95, -p.size * 0.42, p.size * 0.48, p.size * 0.85);
+          ctx.quadraticCurveTo(0, p.size * 0.62, -p.size * 0.48, p.size * 0.85);
+          ctx.quadraticCurveTo(-p.size * 0.95, -p.size * 0.42, 0, -p.size);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 220, 140, 0.18)';
+          ctx.lineWidth = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size * 0.75);
+          ctx.lineTo(0, p.size * 0.65);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function frame(now) {
+      if (!ctx) { requestAnimationFrame(frame); return; }
+      var dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+      lastFrame = now;
+      updateParticles(dt);
+      drawBackground();
+      drawParticles();
+      requestAnimationFrame(frame);
+    }
+
+    function resizeBg() {
+      if (!bgCanvas || !ctx) return;
+      var dpr = window.devicePixelRatio || 1;
+      var W = canvasWidth();
+      var H = canvasHeight();
+      bgCanvas.width = Math.max(1, Math.floor(W * dpr));
+      bgCanvas.height = Math.max(1, Math.floor(H * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      initParticles();
+      scheduleRenderLines();
+    }
+
+    /* ---------------- Global events ---------------- */
+
+    canvasEl.addEventListener('click', function (event) {
+      if (event.button !== 0) return;
+      if (event.target.closest('.block')) return;
+      if (event.target.closest('.full-card')) return;
+      if (event.target.closest('#contextMenu')) return;
+      if (panJustEnded) { panJustEnded = false; return; }
+      if (blockDragJustEnded) { blockDragJustEnded = false; return; }
+      if (contextMenu.classList.contains('visible')) { hideContextMenu(); return; }
+      var worldPoint = screenToWorld(canvasPointFromEvent(event));
+      openAddBlockModal(worldPoint.x, worldPoint.y);
+    });
+
+    canvasEl.addEventListener('contextmenu', function (event) {
+      if (event.target.closest('.block')) return;
+      event.preventDefault();
+      hideContextMenu();
+    });
+
+    function isEditableTarget(target) {
+      return !!(target && target.closest && target.closest('input, textarea, [contenteditable="true"]'));
+    }
+
+    function startPan(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideContextMenu();
+      var view = activeView();
+      pan = { startX: event.clientX, startY: event.clientY, originX: view.x, originY: view.y, moved: false };
+      document.body.classList.add('panning');
+    }
+
+    document.addEventListener('mousedown', function (event) {
+      var target = event.target;
+      if (target.closest && (target.closest('#topbar') || target.closest('.full-card') || target.closest('.context-menu'))) return;
+      if (event.button === 1 || (event.button === 0 && spacePressed)) { startPan(event); return; }
+    }, true);
+
+    document.addEventListener('mousedown', function (event) {
+      if (contextMenu.classList.contains('visible') && !contextMenu.contains(event.target)) hideContextMenu();
+    });
+
+    document.addEventListener('mousemove', function (event) {
+      if (pan) {
+        var view = activeView();
+        var dxPan = event.clientX - pan.startX;
+        var dyPan = event.clientY - pan.startY;
+        if (Math.abs(dxPan) + Math.abs(dyPan) > 3) pan.moved = true;
+        view.x = pan.originX - dxPan / view.scale;
+        view.y = pan.originY - dyPan / view.scale;
+        updateCanvasViewport();
+        schedulePersist();
+      }
+
+      if (drag) {
+        var block = findBlock(drag.id);
+        if (!block) { drag = null; return; }
+
+        var dx = event.clientX - drag.startX;
+        var dy = event.clientY - drag.startY;
+        if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+
+        if (drag.moved) {
+          var scale = activeView().scale;
+          block.x = drag.originX + dx / scale;
+          block.y = drag.originY + dy / scale;
+          if (drag.el) {
+            drag.el.classList.add('dragging');
+            applyBlockTransform(block, drag.el);
+          }
+          scheduleRenderLines();
+          schedulePersist();
+        }
+      }
+
+      if (cardDrag) {
+        var dxCard = event.clientX - cardDrag.startX;
+        var dyCard = event.clientY - cardDrag.startY;
+        var card = cardDrag.card;
+        card.x = cardDrag.originX + dxCard;
+        card.y = cardDrag.originY + dyCard;
+
+        var maxX = Math.max(8, canvasWidth() - (card.minimized ? 280 : card.w) - 8);
+        var maxY = Math.max(56, canvasHeight() - (card.minimized ? 54 : card.h) - 8);
+        card.x = clamp(card.x, 8, maxX);
+        card.y = clamp(card.y, 56, maxY);
+
+        if (cardDrag.el) {
+          cardDrag.el.style.left = card.x + 'px';
+          cardDrag.el.style.top = card.y + 'px';
+        }
+      }
+    });
+
+    document.addEventListener('mouseup', function () {
+      if (pan) {
+        pan = null;
+        document.body.classList.remove('panning');
+        panJustEnded = true;
+        if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+        persist();
+        scheduleRenderLines();
+        setTimeout(function () { panJustEnded = false; }, 0);
+      }
+
+      if (drag) {
+        var d = drag;
+        drag = null;
+        if (d.el) d.el.classList.remove('dragging');
+        var block = findBlock(d.id);
+
+        if (d.moved) {
+          blockDragJustEnded = true;
+          if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+          persist();
+          scheduleRenderLines();
+          setTimeout(function () { blockDragJustEnded = false; }, 0);
+        } else if (block) {
+          block.expanded = !block.expanded;
+          renderCanvas();
+          persist();
+        }
+      }
+
+      if (cardDrag) cardDrag = null;
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') hideContextMenu();
+
+      if ((event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space') && !isEditableTarget(event.target)) {
+        spacePressed = true;
+        document.body.classList.add('space-pan');
+        event.preventDefault();
+      }
+    });
+
+    document.addEventListener('keyup', function (event) {
+      if (event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space') {
+        spacePressed = false;
+        document.body.classList.remove('space-pan');
+        if (!isEditableTarget(event.target)) event.preventDefault();
+      }
+    });
+
+    /* ---------------- Zoom and view reset ---------------- */
+
+    function onCanvasWheel(event) {
+      event.preventDefault();
+      var view = activeView();
+      var screenPoint = canvasPointFromEvent(event);
+      var worldBefore = screenToWorld(screenPoint);
+      var delta = event.deltaY;
+
+      if (event.deltaMode === 1) delta *= 16;
+      else if (event.deltaMode === 2) delta *= canvasHeight();
+
+      var factor = Math.exp(-delta * 0.0015);
+      if (!isFinite(factor) || factor <= 0) return;
+
+      var newScale = view.scale * factor;
+      if (!isFinite(newScale) || newScale <= 0) return; // browser number limit, not an application zoom limit
+
+      view.scale = newScale;
+      view.x = worldBefore.x - screenPoint.x / view.scale;
+      view.y = worldBefore.y - screenPoint.y / view.scale;
+      updateCanvasViewport();
+      schedulePersist();
+    }
+
+    function resetView() {
+      var view = activeView();
+      view.x = 0;
+      view.y = 0;
+      view.scale = 1;
+      updateCanvasViewport();
+      persist();
+    }
+
+    canvasEl.addEventListener('wheel', onCanvasWheel, { passive: false });
+    if (resetViewBtn) resetViewBtn.addEventListener('click', resetView);
+
+    if (contextMenu) {
+      contextMenu.addEventListener('mousedown', function (event) { event.stopPropagation(); });
+      contextMenu.addEventListener('click', function (event) { event.stopPropagation(); });
+
+      var editBtn = contextMenu.querySelector('[data-action="edit"]');
+      var fullscreenBtn = contextMenu.querySelector('[data-action="fullscreen"]');
+      var deleteBtn = contextMenu.querySelector('[data-action="delete"]');
+
+      if (editBtn) editBtn.addEventListener('click', function (event) {
+        event.preventDefault();
+        var id = contextMenuBlockId;
+        hideContextMenu();
+        if (id) editBlock(id);
+      });
+
+      if (fullscreenBtn) fullscreenBtn.addEventListener('click', function (event) {
+        event.preventDefault();
+        var id = contextMenuBlockId;
+        hideContextMenu();
+        if (id) openFullscreen(id);
+      });
+
+      if (deleteBtn) deleteBtn.addEventListener('click', function (event) {
+        event.preventDefault();
+        var id = contextMenuBlockId;
+        hideContextMenu();
+        if (id) deleteBlock(id);
+      });
+    }
+
+    if (addTabBtn) addTabBtn.addEventListener('click', createTab);
+
+    if (aiBtn) aiBtn.addEventListener('click', function () { openAIModal(); });
+
+    if (aiCancel) aiCancel.addEventListener('click', function (event) {
+      event.preventDefault();
+      closeAIModal();
+    });
+
+    if (aiGo) aiGo.addEventListener('click', function (event) {
+      event.preventDefault();
+      var key = aiKeyInput ? aiKeyInput.value.trim() : '';
+      var goal = aiGoalInput ? aiGoalInput.value.trim() : '';
+      if (!key) {
+        setSaveStatus('Введите API-ключ OpenAI', true);
+        if (aiKeyInput) aiKeyInput.focus();
+        return;
+      }
+      if (!goal) {
+        setSaveStatus('Введите цель для плана', true);
+        if (aiGoalInput) aiGoalInput.focus();
+        return;
+      }
+      AI_API_KEY = key;
+      localStorage.setItem('aiApiKey', key);
+      closeAIModal();
+      setSaveStatus('ИИ думает...', false);
+      callAI(goal).then(function (answer) {
+        var steps = answer.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) {
+          return s !== '';
+        });
+        createAIPlan(steps);
+      }).catch(function (err) {
+        var msg = err.message || String(err);
+        var hint = '';
+        if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('CORS') || window.location.protocol === 'file:') {
+          hint = '\n\nРешение: откройте файл через локальный сервер, а не через file:// (иначе браузер блокирует запрос к ИИ). Например: python -m http.server 8000, затем перейдите на http://localhost:8000';
+        }
+        setSaveStatus('Ошибка ИИ: ' + msg + hint, true);
+        if (window.console && console.warn) console.warn('Ошибка ИИ:', err);
+      });
+    });
+
+    if (aiModal) {
+      aiModal.addEventListener('click', function (event) {
+        if (event.target === aiModal) closeAIModal();
+      });
+    }
+
+    if (addBlockModal) {
+      addBlockModal.addEventListener('click', function (event) {
+        if (event.target === addBlockModal) closeAddBlockModal();
+      });
+    }
+
+    if (addBlockClose) addBlockClose.addEventListener('click', function (event) {
+      event.preventDefault();
+      closeAddBlockModal();
+    });
+
+    if (addBlockCancel) addBlockCancel.addEventListener('click', function (event) {
+      event.preventDefault();
+      closeAddBlockModal();
+    });
+
+    if (addBlockOk) addBlockOk.addEventListener('click', function (event) {
+      event.preventDefault();
+      confirmAddBlock();
+    });
+
+    addBlockText.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmAddBlock(); }
+      if (event.key === 'Escape') { closeAddBlockModal(); }
+    });
+
+    if (saveBtn) saveBtn.addEventListener('click', function () { persist(); });
+
+    window.addEventListener('resize', function () { resizeBg(); scheduleRenderLines(); });
+    window.addEventListener('beforeunload', persist);
+    window.addEventListener('blur', function () {
+      spacePressed = false;
+      document.body.classList.remove('space-pan');
+      persist();
+    });
+
+    /* ---------------- Init ---------------- */
+
+    loadState();
+    renderSeasonButtons();
+    render();
+    resizeBg();
+    renderLines();
+    persist();
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html>
